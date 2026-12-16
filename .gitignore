@@ -1,0 +1,48 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build output
+dist/
+build/
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Prisma generated client & local DB
+generated/
+src/generated/
+*.db
+*.db-journal
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Coverage & Testing
+coverage/
+.nyc_output/
+
+# Local storage / uploads (kecuali .gitkeep)
+storage/*
+!storage/**/.gitkeep
+storage/evidence/*
+!storage/evidence/.gitkeep
+
+# IDE & OS files
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# TypeScript & Cache
+*.tsbuildinfo
+.eslintcache
