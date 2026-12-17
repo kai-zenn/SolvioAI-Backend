@@ -13,6 +13,13 @@ import { AuthController } from './modules/auth/auth.controller.js';
 import { OrdersModule } from './modules/orders/orders.module.js';
 import { OrdersService } from './modules/orders/orders.service.js';
 import { OrdersController } from './modules/orders/orders.controller.js';
+import { AuditLogsModule } from './modules/audit-logs/audit-logs.module.js';
+import { CasesModule } from './modules/cases/cases.module.js';
+import { EvidencesModule } from './modules/evidences/evidences.module.js';
+import { WarrantyModule } from './modules/warranty/warranty.module.js';
+import { InventoryModule } from './modules/inventory/inventory.module.js';
+import { ServiceSlotsModule } from './modules/service-slots/service-slots.module.js';
+import { InternalAgentToolsModule } from './modules/internal-agent-tools/internal-agent-tools.module.js';
 
 @Module({
   imports: [
@@ -33,6 +40,13 @@ import { OrdersController } from './modules/orders/orders.controller.js';
     DatabaseModule,
     AuthModule,
     OrdersModule,
+    AuditLogsModule,
+    CasesModule,
+    EvidencesModule,
+    WarrantyModule,
+    InventoryModule,
+    ServiceSlotsModule,
+    InternalAgentToolsModule,
   ],
   providers: [
     {
