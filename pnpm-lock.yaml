@@ -53,6 +53,9 @@ importers:
       dotenv:
         specifier: ^18.0.10
         version: 18.0.10
+      multer:
+        specifier: ^2.5.0
+        version: 2.5.0
       passport:
         specifier: ^0.7.0
         version: 0.7.0
