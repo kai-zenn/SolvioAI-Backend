@@ -20,6 +20,9 @@ import { WarrantyModule } from './modules/warranty/warranty.module.js';
 import { InventoryModule } from './modules/inventory/inventory.module.js';
 import { ServiceSlotsModule } from './modules/service-slots/service-slots.module.js';
 import { InternalAgentToolsModule } from './modules/internal-agent-tools/internal-agent-tools.module.js';
+import { AgentRunsModule } from './modules/agent-runs/agent-runs.module.js';
+import { ProposalsModule } from './modules/proposals/proposals.module.js';
+import { ActionsModule } from './modules/actions/actions.module.js';
 
 @Module({
   imports: [
@@ -47,6 +50,9 @@ import { InternalAgentToolsModule } from './modules/internal-agent-tools/interna
     InventoryModule,
     ServiceSlotsModule,
     InternalAgentToolsModule,
+    AgentRunsModule,
+    ProposalsModule,
+    ActionsModule,
   ],
   providers: [
     {
