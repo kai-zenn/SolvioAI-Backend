@@ -158,19 +158,6 @@ export class EvidencesService {
       );
     }
 
-    const caseRecord = await this.prisma.case.findUnique({
-      where: { id: caseId },
-      include: {
-        evidences: {
-          select: { evidenceType: true },
-        },
-      },
-    });
-
-    if (!caseRecord) {
-      throw AppException.notFound('Case not found');
-    }
-
     const safeOriginalName =
       file.originalname.replace(/[^\w.\-() ]+/g, '_').slice(0, 200) ||
       'evidence.bin';
@@ -183,6 +170,23 @@ export class EvidencesService {
 
     try {
       const createdEvidence = await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`
+          SELECT id FROM "Case" WHERE id = ${caseId}::uuid FOR UPDATE
+        `;
+
+        const caseRecord = await tx.case.findUnique({
+          where: { id: caseId },
+          include: {
+            evidences: {
+              select: { evidenceType: true },
+            },
+          },
+        });
+
+        if (!caseRecord) {
+          throw AppException.notFound('Case not found');
+        }
+
         const ev = await tx.caseEvidence.create({
           data: {
             caseId,

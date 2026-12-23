@@ -14,11 +14,13 @@ import {
   ReplacementRequestStatus,
   ResolutionProposal,
   ServiceBookingStatus,
+  WarrantyResult,
 } from '@prisma/client';
 import { AppException } from '../../common/errors/app.exception.js';
 import { ErrorCode } from '../../common/errors/error-codes.js';
 import { PrismaService } from '../../database/prisma.service.js';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
+import { WarrantyService } from '../warranty/warranty.service.js';
 import { CreateProposalDto } from './dto/create-proposal.dto.js';
 
 interface ShipReplacementActionInput {
@@ -132,6 +134,7 @@ export class ProposalsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditLogsService: AuditLogsService,
+    private readonly warrantyService: WarrantyService,
   ) {}
 
   async createProposal(runId: string, dto: CreateProposalDto) {
@@ -232,12 +235,8 @@ export class ProposalsService {
     }
 
     // 3. Deterministic warranty eligibility check
-    const warrantyEligible = await this.isWarrantyEligible(
-      run.case.orderItem.product.category,
-      run.case.order.purchasedAt,
-      run.case.caseType,
-    );
-    if (!warrantyEligible) {
+    const warrantyEvaluation = await this.warrantyService.evaluateForCase(run.caseId);
+    if (warrantyEvaluation.result !== WarrantyResult.ELIGIBLE) {
       throw AppException.businessRule(
         ErrorCode.WARRANTY_INELIGIBLE,
         'Case warranty evaluation is not ELIGIBLE',
@@ -446,6 +445,16 @@ export class ProposalsService {
   ) {
     try {
       const txResult = await this.prisma.$transaction(async (tx) => {
+        const proposalReference = await tx.resolutionProposal.findUnique({
+          where: { id: proposalId },
+          select: { caseId: true },
+        });
+        if (!proposalReference) {
+          throw AppException.notFound('Proposal not found');
+        }
+        await tx.$queryRaw`
+          SELECT id FROM "Case" WHERE id = ${proposalReference.caseId}::uuid FOR UPDATE
+        `;
         await tx.$queryRaw`
           SELECT id FROM "ResolutionProposal" WHERE id = ${proposalId}::uuid FOR UPDATE
         `;
@@ -476,6 +485,13 @@ export class ProposalsService {
           throw AppException.conflict(
             ErrorCode.PROPOSAL_ALREADY_DECIDED,
             `Proposal already has a decision (${proposal.status})`,
+          );
+        }
+
+        if (proposal.case.status !== CaseStatus.AWAITING_APPROVAL) {
+          throw AppException.conflict(
+            ErrorCode.CASE_INVALID_STATE,
+            `Case is not awaiting approval (${proposal.case.status})`,
           );
         }
 
@@ -713,22 +729,33 @@ export class ProposalsService {
     supervisorId: string,
   ) {
     const rejected = await this.prisma.$transaction(async (tx) => {
+      const proposalReference = await tx.resolutionProposal.findUnique({
+        where: { id: proposalId },
+        select: { caseId: true },
+      });
+      if (!proposalReference) {
+        throw AppException.notFound('Proposal not found');
+      }
+      await tx.$queryRaw`
+        SELECT id FROM "Case" WHERE id = ${proposalReference.caseId}::uuid FOR UPDATE
+      `;
       await tx.$queryRaw`
         SELECT id FROM "ResolutionProposal" WHERE id = ${proposalId}::uuid FOR UPDATE
       `;
 
       const proposal = await tx.resolutionProposal.findUnique({
         where: { id: proposalId },
+        include: { case: { select: { status: true } } },
       });
 
       if (!proposal) {
         throw AppException.notFound('Proposal not found');
       }
 
-      if (proposal.status !== ProposalStatus.PENDING_APPROVAL) {
+      if (proposal.case.status !== CaseStatus.AWAITING_APPROVAL) {
         throw AppException.conflict(
-          ErrorCode.PROPOSAL_ALREADY_DECIDED,
-          `Proposal cannot be rejected from status ${proposal.status}`,
+          ErrorCode.CASE_INVALID_STATE,
+          `Case is not awaiting approval (${proposal.case.status})`,
         );
       }
 
@@ -772,37 +799,6 @@ export class ProposalsService {
 
     const [enriched] = await this.enrichProposals([rejected]);
     return enriched;
-  }
-
-  private async isWarrantyEligible(
-    productCategory: string,
-    purchasedAt: Date,
-    caseType: CaseType,
-  ): Promise<boolean> {
-    const policy = await this.prisma.warrantyPolicy.findFirst({
-      where: {
-        productCategory,
-        isActive: true,
-        effectiveFrom: { lte: purchasedAt },
-        OR: [
-          { effectiveUntil: null },
-          { effectiveUntil: { gte: purchasedAt } },
-        ],
-      },
-      orderBy: { effectiveFrom: 'desc' },
-    });
-
-    if (!policy) return false;
-
-    const covered =
-      caseType === CaseType.MISSING_COMPONENT
-        ? policy.coversMissingComponent
-        : policy.coversDamagedComponent;
-    if (!covered) return false;
-
-    const warrantyEndsAt =
-      purchasedAt.getTime() + policy.warrantyDays * 86_400_000;
-    return Date.now() <= warrantyEndsAt;
   }
 
   private async enrichProposals(proposals: ResolutionProposal[]) {

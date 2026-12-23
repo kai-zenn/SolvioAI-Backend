@@ -286,27 +286,32 @@ export class CasesService {
   }
 
   async closeCase(caseId: string, actorUserId: string) {
-    const existing = await this.prisma.case.findUnique({
-      where: { id: caseId },
-      select: { id: true, status: true },
-    });
-
-    if (!existing) {
-      throw AppException.notFound('Case not found');
-    }
-
-    if (
-      existing.status === CaseStatus.CLOSED ||
-      existing.status === CaseStatus.INVESTIGATING ||
-      existing.status === CaseStatus.ACTION_IN_PROGRESS
-    ) {
-      throw AppException.conflict(
-        ErrorCode.CASE_INVALID_STATE,
-        `Case cannot be closed from status ${existing.status}`,
-      );
-    }
 
     const updated = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`
+        SELECT id FROM "Case" WHERE id = ${caseId}::uuid FOR UPDATE
+      `;
+
+      const existing = await tx.case.findUnique({
+        where: { id: caseId },
+        select: { id: true, status: true },
+      });
+
+      if (!existing) {
+        throw AppException.notFound('Case not found');
+      }
+
+      if (
+        existing.status === CaseStatus.CLOSED ||
+        existing.status === CaseStatus.INVESTIGATING ||
+        existing.status === CaseStatus.ACTION_IN_PROGRESS
+      ) {
+        throw AppException.conflict(
+          ErrorCode.CASE_INVALID_STATE,
+          `Case cannot be closed from status ${existing.status}`,
+        );
+      }
+
       await tx.resolutionProposal.updateMany({
         where: {
           caseId,

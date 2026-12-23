@@ -16,6 +16,7 @@ import { Public } from '../../common/decorators/public.decorator.js';
 import { Roles } from '../../common/decorators/roles.decorator.js';
 import { AgentServiceKeyGuard } from '../../common/guards/agent-service-key.guard.js';
 import { CreateProposalDto } from './dto/create-proposal.dto.js';
+import { ApproveProposalDto } from './dto/approve-proposal.dto.js';
 import { RejectProposalDto } from './dto/reject-proposal.dto.js';
 import { ProposalsService } from './proposals.service.js';
 
@@ -46,8 +47,13 @@ export class ProposalsController {
   async approve(
     @Param('proposalId', new ParseUUIDPipe()) proposalId: string,
     @CurrentUser() user: AuthUser,
+    @Body() dto: ApproveProposalDto = new ApproveProposalDto(),
   ) {
-    return this.proposalsService.approveProposal(proposalId, user.id);
+    return this.proposalsService.approveProposal(
+      proposalId,
+      user.id,
+      dto.reason,
+    );
   }
 
   @Post('api/v1/proposals/:proposalId/reject')
