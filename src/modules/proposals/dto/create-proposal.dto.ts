@@ -1,6 +1,7 @@
 import { ProposalType } from '@prisma/client';
-import { Transform } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
+  Allow,
   IsArray,
   IsEnum,
   IsObject,
@@ -9,7 +10,23 @@ import {
   IsUUID,
   MaxLength,
   MinLength,
+  ValidateNested,
 } from 'class-validator';
+
+export class SupportingFactDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(100)
+  key!: string;
+
+  @Allow()
+  value!: unknown;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(100)
+  source!: string;
+}
 
 export class CreateProposalDto {
   @IsEnum(ProposalType)
@@ -17,26 +34,27 @@ export class CreateProposalDto {
 
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
-  @MinLength(3)
-  @MaxLength(500)
+  @MinLength(10)
+  @MaxLength(300)
   summary!: string;
 
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
-  @MinLength(3)
-  @MaxLength(2000)
+  @MinLength(10)
+  @MaxLength(1000)
   rationale!: string;
 
-  @IsObject()
-  supportingFacts!: Record<string, unknown>;
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => SupportingFactDto)
+  supportingFacts!: SupportingFactDto[];
 
-  @IsOptional()
   @IsArray()
   @IsUUID('all', { each: true })
-  evidenceIds?: string[];
+  evidenceIds!: string[];
 
   @IsObject()
-  actionPayload!: Record<string, unknown>;
+  action!: Record<string, unknown>;
 
   @IsOptional()
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
