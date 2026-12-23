@@ -346,7 +346,7 @@ paths:
           type: string
           format: uuid
       responses:
-        '201':
+        '202':
           description: Agent run created and dispatched
           content:
             application/json:
@@ -377,10 +377,10 @@ paths:
                       code: CASE_INVALID_STATE
                       message: Case is not in a state that allows investigation
                       requestId: uuid
-        '502':
+        '422':
           $ref: '#/components/responses/AgentDispatchFailed'
       description: Membuat AgentRun dan dispatch. Bila dispatch gagal, run ditandai FAILED, case kembali OPEN, dan
-        endpoint mengembalikan 502 AGENT_DISPATCH_FAILED.
+        endpoint mengembalikan 422 AGENT_DISPATCH_FAILED.
   /api/v1/agent-runs/{runId}:
     get:
       tags:
@@ -479,7 +479,7 @@ paths:
               properties:
                 reason:
                   type: string
-                  maxLength: 500
+                  maxLength: 1000
       responses:
         '200':
           description: Approved and executed
@@ -1033,7 +1033,7 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
     AgentDispatchFailed:
-      description: 502
+      description: 422
       content:
         application/json:
           schema:
