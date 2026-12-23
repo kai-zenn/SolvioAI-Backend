@@ -4,7 +4,6 @@ import {
   ActorType,
   CaseStatus,
   InventoryReservationStatus,
-  Prisma,
   ProposalStatus,
   ReplacementRequestStatus,
   ServiceBookingStatus,
@@ -13,6 +12,57 @@ import { AppException } from '../../common/errors/app.exception.js';
 import { ErrorCode } from '../../common/errors/error-codes.js';
 import { PrismaService } from '../../database/prisma.service.js';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
+
+function formatActionDetail(a: {
+  id: string;
+  caseId: string;
+  proposalId: string;
+  actionType: string;
+  status: ActionStatus;
+  executedAt: Date;
+  completedAt: Date | null;
+  replacementRequest: {
+    id: string;
+    status: ReplacementRequestStatus;
+    componentId: string;
+    warehouseId: string;
+    quantity: number;
+  } | null;
+  serviceBooking: {
+    id: string;
+    status: ServiceBookingStatus;
+    serviceSlotId: string;
+    serviceSlot: { startsAt: Date; endsAt: Date };
+  } | null;
+}) {
+  return {
+    id: a.id,
+    caseId: a.caseId,
+    proposalId: a.proposalId,
+    actionType: a.actionType,
+    status: a.status,
+    executedAt: a.executedAt.toISOString(),
+    completedAt: a.completedAt ? a.completedAt.toISOString() : null,
+    replacementRequest: a.replacementRequest
+      ? {
+          id: a.replacementRequest.id,
+          status: a.replacementRequest.status,
+          componentId: a.replacementRequest.componentId,
+          warehouseId: a.replacementRequest.warehouseId,
+          quantity: a.replacementRequest.quantity,
+        }
+      : null,
+    serviceBooking: a.serviceBooking
+      ? {
+          id: a.serviceBooking.id,
+          status: a.serviceBooking.status,
+          serviceSlotId: a.serviceBooking.serviceSlotId,
+          startsAt: a.serviceBooking.serviceSlot.startsAt.toISOString(),
+          endsAt: a.serviceBooking.serviceSlot.endsAt.toISOString(),
+        }
+      : null,
+  };
+}
 
 @Injectable()
 export class ActionsService {
@@ -30,41 +80,40 @@ export class ActionsService {
       throw AppException.notFound('Case not found');
     }
 
-    return this.prisma.resolutionAction.findMany({
+    const actions = await this.prisma.resolutionAction.findMany({
       where: { caseId },
       include: {
-        replacementRequest: {
-          include: {
-            component: { select: { id: true, sku: true, name: true } },
-            warehouse: { select: { id: true, code: true, name: true } },
-          },
-        },
+        replacementRequest: true,
         serviceBooking: {
           include: {
             serviceSlot: {
-              select: {
-                id: true,
-                serviceAreaCode: true,
-                startsAt: true,
-                endsAt: true,
-              },
+              select: { startsAt: true, endsAt: true },
             },
           },
         },
-        reservations: true,
       },
       orderBy: { createdAt: 'desc' },
     });
+
+    return actions.map((a) => formatActionDetail(a));
   }
 
   async markCompleted(actionId: string, supervisorId: string) {
-    return this.prisma.$transaction(async (tx) => {
+    const completedAction = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`
+        SELECT id FROM "ResolutionAction" WHERE id = ${actionId}::uuid FOR UPDATE
+      `;
+
       const action = await tx.resolutionAction.findUnique({
         where: { id: actionId },
         include: {
           reservations: true,
           replacementRequest: true,
-          serviceBooking: true,
+          serviceBooking: {
+            include: {
+              serviceSlot: { select: { startsAt: true, endsAt: true } },
+            },
+          },
         },
       });
 
@@ -72,10 +121,10 @@ export class ActionsService {
         throw AppException.notFound('Action not found');
       }
 
-      if (action.status === ActionStatus.COMPLETED) {
+      if (action.status !== ActionStatus.IN_PROGRESS) {
         throw AppException.conflict(
           ErrorCode.ACTION_INVALID_STATE,
-          'Action is already completed',
+          `Action must be IN_PROGRESS to be marked completed (${action.status})`,
         );
       }
 
@@ -84,35 +133,32 @@ export class ActionsService {
           continue;
         }
 
-        const lockedStocks = await tx.$queryRaw<
-          Array<{
-            id: string;
-            quantityOnHand: number;
-            quantityReserved: number;
-          }>
-        >(Prisma.sql`
-          SELECT id, "quantityOnHand", "quantityReserved"
-          FROM "InventoryStock"
-          WHERE id = ${reservation.inventoryStockId}::uuid
-          FOR UPDATE
-        `);
+        await tx.$queryRaw`
+          SELECT id FROM "InventoryStock" WHERE id = ${reservation.inventoryStockId}::uuid FOR UPDATE
+        `;
 
-        const stock = lockedStocks[0];
-        if (stock) {
-          await tx.inventoryStock.update({
-            where: { id: stock.id },
-            data: {
-              quantityOnHand: Math.max(
-                0,
-                stock.quantityOnHand - reservation.quantity,
-              ),
-              quantityReserved: Math.max(
-                0,
-                stock.quantityReserved - reservation.quantity,
-              ),
-            },
-          });
+        const stock = await tx.inventoryStock.findUnique({
+          where: { id: reservation.inventoryStockId },
+        });
+
+        if (
+          !stock ||
+          stock.quantityOnHand < reservation.quantity ||
+          stock.quantityReserved < reservation.quantity
+        ) {
+          throw AppException.conflict(
+            ErrorCode.CONFLICT,
+            'Inventory stock balance cannot satisfy reservation consumption',
+          );
         }
+
+        await tx.inventoryStock.update({
+          where: { id: stock.id },
+          data: {
+            quantityOnHand: { decrement: reservation.quantity },
+            quantityReserved: { decrement: reservation.quantity },
+          },
+        });
 
         await tx.inventoryReservation.update({
           where: { id: reservation.id },
@@ -140,6 +186,14 @@ export class ActionsService {
           status: ActionStatus.COMPLETED,
           completedAt: new Date(),
         },
+        include: {
+          replacementRequest: true,
+          serviceBooking: {
+            include: {
+              serviceSlot: { select: { startsAt: true, endsAt: true } },
+            },
+          },
+        },
       });
 
       await tx.resolutionProposal.update({
@@ -147,16 +201,16 @@ export class ActionsService {
         data: { status: ProposalStatus.EXECUTED },
       });
 
-      const remainingPending = await tx.resolutionAction.count({
+      const remainingActive = await tx.resolutionAction.count({
         where: {
           caseId: action.caseId,
-          status: { not: ActionStatus.COMPLETED },
+          status: { in: [ActionStatus.CREATED, ActionStatus.IN_PROGRESS] },
         },
       });
 
-      if (remainingPending === 0) {
-        await tx.case.update({
-          where: { id: action.caseId },
+      if (remainingActive === 0) {
+        await tx.case.updateMany({
+          where: { id: action.caseId, status: CaseStatus.ACTION_IN_PROGRESS },
           data: { status: CaseStatus.RESOLVED },
         });
       }
@@ -168,12 +222,14 @@ export class ActionsService {
           action: 'ACTION_COMPLETED',
           entityType: 'ResolutionAction',
           entityId: action.id,
-          metadata: { caseId: action.caseId, remainingPending },
+          metadata: { caseId: action.caseId, remainingActive },
         },
         tx,
       );
 
       return updatedAction;
     });
+
+    return formatActionDetail(completedAction);
   }
 }
