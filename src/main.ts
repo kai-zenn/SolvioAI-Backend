@@ -12,6 +12,7 @@ import { RequestIdInterceptor } from './common/interceptors/request-id.intercept
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
+  app.enableShutdownHooks();
   const config = app.get(ConfigService);
 
   app.use(helmet());
@@ -37,7 +38,10 @@ async function bootstrap() {
     'openapi',
     'solvio-v1.yaml',
   );
-  if (fs.existsSync(openApiPath)) {
+
+  const exposeApiDocs =
+    (config.get<string>('nodeEnv') || 'development').toLowerCase() !== 'production' || process.env.ENABLE_API_DOCS === 'true';
+  if (exposeApiDocs && fs.existsSync(openApiPath)) {
     const rawYaml = fs.readFileSync(openApiPath, 'utf8');
     const document = parseYaml(rawYaml);
     SwaggerModule.setup('docs', app, document);
