@@ -4,6 +4,15 @@ import { PrismaClient, UserRole } from '@prisma/client';
 import * as argon2 from 'argon2';
 import { Pool } from 'pg';
 
+if (
+  process.env.NODE_ENV?.toLowerCase() === 'production' &&
+  process.env.ALLOW_DEMO_SEED !== 'true'
+) {
+  throw new Error(
+    'Demo seed is disabled in production. Set ALLOW_DEMO_SEED=true only for an intentional demo-data operation.',
+  );
+}
+
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
 });
