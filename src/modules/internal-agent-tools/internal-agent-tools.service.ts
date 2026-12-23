@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ActorType, AgentRunStatus, CaseStatus } from '@prisma/client';
 import { AppException } from '../../common/errors/app.exception.js';
+import { ErrorCode } from '../../common/errors/error-codes.js';
 import { PrismaService } from '../../database/prisma.service.js';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import { EvidenceRequestCreateDto } from './dto/evidence-request-create.dto.js';
@@ -115,18 +116,38 @@ export class InternalAgentToolsService {
     caseId: string,
     dto: EvidenceRequestCreateDto,
   ) {
-    const existingCase = await this.prisma.case.findUnique({
-      where: { id: caseId },
-      select: { id: true, status: true },
-    });
-
-    if (!existingCase) {
-      throw AppException.notFound('Case not found');
-    }
 
     const now = new Date();
 
     const updatedCase = await this.prisma.$transaction(async (tx) => {
+            // Match updateStatus() lock order: AgentRun first, then Case.
+      await tx.$queryRaw`
+        SELECT id
+        FROM "AgentRun"
+        WHERE "caseId" = ${caseId}::uuid
+        ORDER BY id
+        FOR UPDATE
+      `;
+      await tx.$queryRaw`
+        SELECT id FROM "Case" WHERE id = ${caseId}::uuid FOR UPDATE
+      `;
+
+      const existingCase = await tx.case.findUnique({
+        where: { id: caseId },
+        select: { id: true, status: true },
+      });
+
+      if (!existingCase) {
+        throw AppException.notFound('Case not found');
+      }
+
+      if (existingCase.status !== CaseStatus.INVESTIGATING) {
+        throw AppException.conflict(
+          ErrorCode.CASE_INVALID_STATE,
+          `Additional evidence cannot be requested from case status ${existingCase.status}`,
+        );
+      }
+
       const updated = await tx.case.update({
         where: { id: caseId },
         data: {

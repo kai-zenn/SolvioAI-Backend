@@ -132,7 +132,7 @@ export class AgentRunsService {
   private readonly logger = new Logger(AgentRunsService.name);
   private readonly agentServiceUrl: string;
   private readonly coreServiceKey: string;
-  private readonly timeoutSeconds: number;
+  private readonly staleSeconds: number;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -140,11 +140,11 @@ export class AgentRunsService {
     private readonly config: ConfigService,
   ) {
     this.agentServiceUrl = (
-      this.config.get<string>('agent.url') || 'http://localhost:8000'
+      this.config.get<string>('agent.baseUrl') || 'http://localhost:8000'
     ).replace(/\/+$/, '');
-    this.coreServiceKey = this.config.get<string>('agent.coreServiceKey') || '';
-    this.timeoutSeconds =
-      this.config.get<number>('agent.timeoutSeconds') || 240;
+    this.coreServiceKey =
+    this.config.get<string>('agent.coreToAgentSecret') || '';
+    this.staleSeconds = this.config.get<number>('agent.staleSeconds') || 240;
   }
 
   async startRun(caseId: string, _dto: CreateAgentRunDto, actorUserId: string) {
@@ -601,7 +601,7 @@ export class AgentRunsService {
 
   @Cron(CronExpression.EVERY_MINUTE)
   async reapStaleRuns() {
-    const cutoff = new Date(Date.now() - this.timeoutSeconds * 1000);
+    const cutoff = new Date(Date.now() - this.staleSeconds * 1000);
     const staleRuns = await this.prisma.agentRun.findMany({
       where: {
         status: { in: [AgentRunStatus.QUEUED, AgentRunStatus.RUNNING] },
@@ -636,7 +636,7 @@ export class AgentRunsService {
         }
 
         const now = new Date();
-        const failureMessage = `Agent run exceeded stale threshold of ${this.timeoutSeconds}s`;
+        const failureMessage = `Agent run exceeded stale threshold of ${this.staleSeconds}s`;
 
         await tx.agentRun.update({
           where: { id: current.id },
