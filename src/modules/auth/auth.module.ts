@@ -34,7 +34,7 @@ function parseTtlToSeconds(ttl: string): number {
       useFactory: (config: ConfigService) => {
         const ttlRaw = config.get<string>('jwt.expiresIn') || '2h';
         return {
-          secret: config.get<string>('jwt.secret'),
+          secret: config.getOrThrow<string>('jwt.secret'),
           signOptions: {
             expiresIn: parseTtlToSeconds(ttlRaw),
           },
